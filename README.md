@@ -42,5 +42,6 @@ make package     # 生成扩展包与摘要到 dist/
 | `tests/acceptance/DEVICE-TC-9` | 投影超阈值出现数据陈旧标记；无效事实对象按无效呈现；两种陈旧各自可见 |
 | `tests/acceptance/DEVICE-TC-10` | 三种页面状态各自独立构造并审计：无告警成套页、整页无设备的空态页、告警页；各自先断言场景成立，再遍历 page actions、item action/entry 与递归写入口；混合页作为额外场景 |
 | `tests/acceptance/DEVICE-TC-11` | 两类页面读取路由的写方法按页面只读错误包络拒绝；写前后页面投影与对象不变；读响应不变 |
+| `tests/acceptance/DEVICE-TC-12` | 缺层与事实陈旧各有标记；条目、事实陈旧与投影观测时间分别可读；未采集节点保留且不冒充无设备；硬件详情可遍历；无修复、改派、重新采集或其他硬件写入口 |
 | `tests/acceptance/KOSD-TC-155` | 系统应用逐个装载与卸载；其余产品与内核对象不受影响 |
 | `tests/acceptance/KOSD-TC-157` | 预装应用与第三方扩展同一通道装载、卸载与重装 |
