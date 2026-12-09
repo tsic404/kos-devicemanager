@@ -19,14 +19,16 @@ import (
 )
 
 func TestPageProjection__MarksItemsBeyondTheFreshnessBoundStale(t *testing.T) {
-	readAt := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
-	fresh := readAt.Add(-30 * time.Second)
-	beyond := readAt.Add(-25 * time.Hour)
+	collected := time.Date(2026, 3, 2, 11, 57, 0, 0, time.UTC)
+	insideRead := collected.Add(30 * time.Second)
+	beyondRead := collected.Add(3 * time.Minute)
 
-	onTime := fixtures.Start()
-	onTime.Node(t, "node-a")
-	onTime.Collected(t, "node-a", &fresh, fixtures.Device{Name: "nvme0", Serial: "S-1", Kind: "disk"})
-	page := readPage(t, onTime, readAt)
+	cluster := fixtures.Start()
+	cluster.Node(t, "node-a")
+	cluster.Collected(t, "node-a", &collected, fixtures.Device{Name: "nvme0", Serial: "S-1", Kind: "disk"})
+
+	page := readPage(t, cluster, insideRead)
+	assertDeviceListed(t, page, "node-a", "nvme0")
 	if len(page.Items) != 4 {
 		t.Fatalf("the device page carries %d items, want four", len(page.Items))
 	}
@@ -35,18 +37,22 @@ func TestPageProjection__MarksItemsBeyondTheFreshnessBoundStale(t *testing.T) {
 			t.Fatalf("item %q is marked stale inside the freshness bound: %+v", item.ID, item)
 		}
 	}
-	if stale := fixtures.Entries(t, fixtures.Wire(t, itemOf(t, page, devicemanager.ItemFactStaleness).Value), "devices"); len(stale) != 0 {
+	if stale := fixtureStale(t, page); len(stale) != 0 {
 		t.Fatalf("the projection marker is reported as fact staleness: %+v", stale)
 	}
 
-	late := fixtures.Start()
-	late.Node(t, "node-a")
-	late.Collected(t, "node-a", &beyond, fixtures.Device{Name: "nvme0", Serial: "S-1", Kind: "disk"})
-	page = readPage(t, late, readAt)
+	// Only the two-minute projection bound is crossed here; the fact is three
+	// minutes old and stays inside the twenty-four-hour fact bound, so the
+	// projection is stale while the fact staleness list stays empty.
+	page = readPage(t, cluster, beyondRead)
+	assertDeviceListed(t, page, "node-a", "nvme0")
 	for _, item := range page.Items {
 		if !item.Stale {
-			t.Fatalf("item %q is not marked stale beyond the freshness bound: %+v", item.ID, item)
+			t.Fatalf("item %q is not marked stale beyond the projection bound: %+v", item.ID, item)
 		}
+	}
+	if stale := fixtureStale(t, page); len(stale) != 0 {
+		t.Fatalf("a fact inside the fact bound is reported as fact staleness: %+v", stale)
 	}
 }
 
@@ -74,6 +80,11 @@ func TestPageProjection__KeepsProjectionFactAndInvalidMarkersApart(t *testing.T)
 		t.Fatalf("fact staleness = %+v, want only node-old", stale)
 	}
 	nodes := fixtures.ByName(t, fixtures.Entries(t, fixtures.Wire(t, list.Value), "nodes"))
+	for _, name := range []string{"node-old", "node-fresh", "node-bad"} {
+		if _, found := nodes[name]; !found {
+			t.Fatalf("device list nodes = %+v, want %s", nodes, name)
+		}
+	}
 	if !marked(t, nodes["node-bad"]) {
 		t.Fatalf("the invalid node is not marked invalid beside both staleness markers: %+v", nodes["node-bad"])
 	}
@@ -96,11 +107,16 @@ func TestPageProjection__StaysFreshForAFreshFactCarryingAStaleRecord(t *testing.
 		fixtures.Device{Name: "nvme0", Serial: "S-1", Kind: "disk", ObservedAt: &staleEntry})
 
 	page := readPage(t, cluster, readAt)
+	assertDeviceListed(t, page, "node-a", "nvme0")
 	list := itemOf(t, page, devicemanager.ItemDeviceList)
 	if list.Stale {
 		t.Fatal("a fresh projection is marked stale because one record is stale")
 	}
-	stale := fixtures.Entries(t, fixtures.Wire(t, itemOf(t, page, devicemanager.ItemFactStaleness).Value), "devices")
+	staleItem := itemOf(t, page, devicemanager.ItemFactStaleness)
+	if staleItem.Stale {
+		t.Fatal("the fact staleness item is marked projection-stale while its fact is fresh")
+	}
+	stale := fixtures.Entries(t, fixtures.Wire(t, staleItem.Value), "devices")
 	if len(stale) != 1 || fixtures.String(t, stale[0], "device") != "nvme0" {
 		t.Fatalf("fact staleness = %+v, want nvme0 and its own observation", stale)
 	}
@@ -125,6 +141,28 @@ func itemOf(t *testing.T, page pages.Page, id string) pages.Item {
 		t.Fatalf("page carries no %q item: %+v", id, page.Items)
 	}
 	return item
+}
+
+// assertDeviceListed checks the device list still carries an expected node and
+// device, so a marker case cannot pass on an empty projection.
+func assertDeviceListed(t *testing.T, page pages.Page, node, device string) {
+	t.Helper()
+	list := itemOf(t, page, devicemanager.ItemDeviceList)
+	nodes := fixtures.ByName(t, fixtures.Entries(t, fixtures.Wire(t, list.Value), "nodes"))
+	nodeEntry, found := nodes[node]
+	if !found {
+		t.Fatalf("device list nodes = %+v, want %s", nodes, node)
+	}
+	devices := fixtures.ByName(t, fixtures.Entries(t, nodeEntry, "devices"))
+	if _, found := devices[device]; !found {
+		t.Fatalf("node %s devices = %+v, want %s", node, devices, device)
+	}
+}
+
+// fixtureStale returns the fact staleness entries of one page.
+func fixtureStale(t *testing.T, page pages.Page) []map[string]any {
+	t.Helper()
+	return fixtures.Entries(t, fixtures.Wire(t, itemOf(t, page, devicemanager.ItemFactStaleness).Value), "devices")
 }
 
 // marked reports the invalid marker of one node entry; a node without the

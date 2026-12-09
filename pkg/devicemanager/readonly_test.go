@@ -10,18 +10,20 @@ import (
 
 // TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues builds the
 // page values for each state on its own — complete, empty, alerting and mixed —
-// and audits what the product owns: the declaration is read-only with its
-// reason, offers no action, no item declares an action, and neither the
-// declaration nor the resolved values carry an action or modification entry at
-// any depth (DEVICE-AC-7, DEVICE-TC-10, DEVICE-C-7).
+// checks the values reached the preset state, then audits what the product owns:
+// the declaration is read-only with its reason, offers no action, no item
+// declares an action, and neither the declaration nor the resolved values carry
+// an action or modification entry at any depth (DEVICE-AC-7, DEVICE-TC-10,
+// DEVICE-C-7).
 func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T) {
 	collected := time.Date(2026, 3, 1, 11, 58, 0, 0, time.UTC)
 	now := collected.Add(30 * time.Second)
 	alerting := testLayers{Present: true, Recognized: true, DriverReady: false, Published: true}
 
 	states := []struct {
-		name  string
-		build func(*testing.T) *testCluster
+		name   string
+		build  func(*testing.T) *testCluster
+		verify func(*testing.T, map[string]any)
 	}{
 		{"complete", func(t *testing.T) *testCluster {
 			cluster := newTestCluster()
@@ -31,6 +33,21 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 					Occupancy: &testOccupancy{Source: "kos-storage", Reference: "pool-a"}},
 				testDevice{Name: "sda", Serial: "S-2", Kind: "disk"})
 			return cluster
+		}, func(t *testing.T, values map[string]any) {
+			list := deviceListOf(t, values[ItemDeviceList])
+			if len(list.Nodes) != 1 || list.Nodes[0].Name != "node-a" || len(list.Nodes[0].Devices) != 2 {
+				t.Fatalf("complete device list = %+v, want node-a with two devices", list.Nodes)
+			}
+			nvme, found := deviceNamed(list.Nodes[0].Devices, "nvme0")
+			if !found {
+				t.Fatalf("complete devices = %+v, want nvme0", list.Nodes[0].Devices)
+			}
+			if nvme.Occupancy.State != occupancyOccupied || nvme.Occupancy.Source != "kos-storage" || nvme.Occupancy.Reference != "pool-a" {
+				t.Fatalf("complete nvme0 occupancy = %+v, want the occupied device", nvme.Occupancy)
+			}
+			if alerts := alertsOf(t, values[ItemLayerAlerts]); len(alerts) != 0 {
+				t.Fatalf("a complete page raises alerts: %+v", alerts)
+			}
 		}},
 		{"empty", func(t *testing.T) *testCluster {
 			cluster := newTestCluster()
@@ -38,6 +55,16 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 			cluster.node(t, "node-b")
 			cluster.collected(t, "node-a", &collected)
 			return cluster
+		}, func(t *testing.T, values map[string]any) {
+			list := deviceListOf(t, values[ItemDeviceList])
+			if len(list.Nodes) != 2 {
+				t.Fatalf("empty device list = %+v, want both nodes", list.Nodes)
+			}
+			assertEmptyNode(t, list, "node-a", NoDevicesReason)
+			assertEmptyNode(t, list, "node-b", NoDeviceFactsReason)
+			if alerts := alertsOf(t, values[ItemLayerAlerts]); len(alerts) != 0 {
+				t.Fatalf("an empty page raises alerts: %+v", alerts)
+			}
 		}},
 		{"alerting", func(t *testing.T) *testCluster {
 			cluster := newTestCluster()
@@ -45,6 +72,20 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 			cluster.collected(t, "node-a", &collected,
 				testDevice{Name: "nvme0", Serial: "S-1", Kind: "disk", Layers: &alerting})
 			return cluster
+		}, func(t *testing.T, values map[string]any) {
+			alerts := alertsOf(t, values[ItemLayerAlerts])
+			if len(alerts) != 1 || alerts[0] != (layerAlert{Node: "node-a", Device: "nvme0", Layer: "driverReady"}) {
+				t.Fatalf("alerting page alerts = %+v, want the driverReady alert of nvme0", alerts)
+			}
+			list := deviceListOf(t, values[ItemDeviceList])
+			node, found := nodeDevicesNamed(list.Nodes, "node-a")
+			if !found || len(node.Devices) != 1 {
+				t.Fatalf("alerting device list = %+v, want node-a with one device", list.Nodes)
+			}
+			device := node.Devices[0]
+			if device.Name != "nvme0" || !device.Present || !device.Recognized || device.DriverReady || !device.Published {
+				t.Fatalf("alerting nvme0 layers = %+v, want every layer but driverReady", device)
+			}
 		}},
 		{"mixed", func(t *testing.T) *testCluster {
 			cluster := newTestCluster()
@@ -56,6 +97,24 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 			cluster.collected(t, "node-c", &collected,
 				testDevice{Name: "nvme0", Serial: "S-2", Kind: "disk", Layers: &alerting})
 			return cluster
+		}, func(t *testing.T, values map[string]any) {
+			list := deviceListOf(t, values[ItemDeviceList])
+			if len(list.Nodes) != 3 {
+				t.Fatalf("mixed device list = %+v, want three nodes", list.Nodes)
+			}
+			healthy, found := nodeDevicesNamed(list.Nodes, "node-a")
+			if !found || len(healthy.Devices) != 1 || healthy.Devices[0].Name != "sda" {
+				t.Fatalf("mixed healthy node = %+v, want sda", healthy)
+			}
+			assertEmptyNode(t, list, "node-b", NoDevicesReason)
+			alerted, found := nodeDevicesNamed(list.Nodes, "node-c")
+			if !found || len(alerted.Devices) != 1 || alerted.Devices[0].DriverReady {
+				t.Fatalf("mixed alerting node = %+v, want nvme0 with driverReady false", alerted)
+			}
+			alerts := alertsOf(t, values[ItemLayerAlerts])
+			if len(alerts) != 1 || alerts[0] != (layerAlert{Node: "node-c", Device: "nvme0", Layer: "driverReady"}) {
+				t.Fatalf("mixed page alerts = %+v, want the driverReady alert of node-c", alerts)
+			}
 		}},
 	}
 
@@ -77,6 +136,7 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 				value, _ := cluster.read(t, now, item.ID)
 				values[item.ID] = value
 			}
+			state.verify(t, values)
 
 			encoded, err := json.Marshal(map[string]any{"page": page, "values": values})
 			if err != nil {
@@ -94,6 +154,16 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 			}
 		})
 	}
+}
+
+// deviceNamed returns one device entry by identity.
+func deviceNamed(devices []deviceEntry, name string) (deviceEntry, bool) {
+	for _, device := range devices {
+		if device.Name == name {
+			return device, true
+		}
+	}
+	return deviceEntry{}, false
 }
 
 // walkForWriteSurface checks one decoded page node and every child. Any action

@@ -89,17 +89,19 @@ func TestLayerAlerts__KeepsOtherNodesReadableAfterAFailedCollection(t *testing.T
 	if !found {
 		t.Fatalf("device list nodes = %+v, want node-a", list.Nodes)
 	}
-	if len(alerting.Devices) != 2 {
-		t.Fatalf("node-a devices = %+v, want both collected devices beside the alerts", alerting.Devices)
-	}
+	devices := make(map[string]deviceEntry, len(alerting.Devices))
 	for _, entry := range alerting.Devices {
-		if entry.Name != "nvme0" {
-			continue
+		devices[entry.Name] = entry
+	}
+	for _, name := range []string{"nvme0", "sdb"} {
+		if _, found := devices[name]; !found {
+			t.Fatalf("node-a devices = %+v, want %s beside the alerts", alerting.Devices, name)
 		}
-		for _, layer := range deviceLayers {
-			if got, want := layerOf(entry, layer), layer != "recognized" && layer != "published"; got != want {
-				t.Fatalf("layer %q = %v beside the alert, want %v", layer, got, want)
-			}
+	}
+	nvme := devices["nvme0"]
+	for _, layer := range deviceLayers {
+		if got, want := layerOf(nvme, layer), layer != "recognized" && layer != "published"; got != want {
+			t.Fatalf("nvme0 layer %q = %v beside the alert, want %v", layer, got, want)
 		}
 	}
 }

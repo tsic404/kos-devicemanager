@@ -1,9 +1,9 @@
 // Package readonly verifies the rendered read-only boundary of the device page
 // in each state. Every state is built and read on its own — complete, empty,
-// alerting and mixed — and the rendered page is audited for write entries at any
-// depth. The shell renders the page from the declaration and readings, so this
-// case runs here and does not count toward the unit rate (DEVICE-AC-7,
-// DEVICE-TC-10, DEVICE-C-7).
+// alerting and mixed — its expected content is asserted first, and only then is
+// the rendered page audited for write entries at any depth. The shell renders
+// the page from the declaration and readings, so this case runs here and does
+// not count toward the unit rate (DEVICE-AC-7, DEVICE-TC-10, DEVICE-C-7).
 package readonly
 
 import (
@@ -27,8 +27,9 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 	alerting := fixtures.Layers{Present: true, Recognized: true, DriverReady: false, Published: true}
 
 	states := []struct {
-		name  string
-		build func(*testing.T) *fixtures.Cluster
+		name   string
+		build  func(*testing.T) *fixtures.Cluster
+		verify func(*testing.T, pages.Page)
 	}{
 		{"complete", func(t *testing.T) *fixtures.Cluster {
 			cluster := fixtures.Start()
@@ -38,6 +39,23 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 					Occupancy: &fixtures.Occupancy{Source: "kos-storage", Reference: "pool-a"}},
 				fixtures.Device{Name: "sda", Serial: "S-2", Kind: "disk"})
 			return cluster
+		}, func(t *testing.T, page pages.Page) {
+			nodes := deviceNodes(t, page)
+			if len(nodes) != 1 || len(fixtures.Entries(t, nodes["node-a"], "devices")) != 2 {
+				t.Fatalf("complete device list = %+v, want node-a with two devices", nodes)
+			}
+			devices := fixtures.ByName(t, fixtures.Entries(t, nodes["node-a"], "devices"))
+			nvme, found := devices["nvme0"]
+			if !found {
+				t.Fatalf("complete devices = %+v, want nvme0", devices)
+			}
+			occupancy := objectOf(t, nvme, "occupancy")
+			if got := fixtures.String(t, occupancy, "state"); got != "occupied" {
+				t.Fatalf("complete nvme0 state = %q, want occupied", got)
+			}
+			if alerts := alertsOnPage(t, page); len(alerts) != 0 {
+				t.Fatalf("a complete page raises alerts: %+v", alerts)
+			}
 		}},
 		{"empty", func(t *testing.T) *fixtures.Cluster {
 			cluster := fixtures.Start()
@@ -45,6 +63,20 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			cluster.Node(t, "node-b")
 			cluster.Collected(t, "node-a", &collected)
 			return cluster
+		}, func(t *testing.T, page pages.Page) {
+			nodes := deviceNodes(t, page)
+			if len(nodes) != 2 {
+				t.Fatalf("empty device list = %+v, want both nodes", nodes)
+			}
+			if got := fixtures.String(t, nodes["node-a"], "emptyReason"); got != devicemanager.NoDevicesReason {
+				t.Fatalf("node-a empty reason = %q, want %q", got, devicemanager.NoDevicesReason)
+			}
+			if got := fixtures.String(t, nodes["node-b"], "emptyReason"); got != devicemanager.NoDeviceFactsReason {
+				t.Fatalf("node-b empty reason = %q, want %q", got, devicemanager.NoDeviceFactsReason)
+			}
+			if alerts := alertsOnPage(t, page); len(alerts) != 0 {
+				t.Fatalf("an empty page raises alerts: %+v", alerts)
+			}
 		}},
 		{"alerting", func(t *testing.T) *fixtures.Cluster {
 			cluster := fixtures.Start()
@@ -52,6 +84,19 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			cluster.Collected(t, "node-a", &collected,
 				fixtures.Device{Name: "nvme0", Serial: "S-1", Kind: "disk", Layers: &alerting})
 			return cluster
+		}, func(t *testing.T, page pages.Page) {
+			alerts := alertsOnPage(t, page)
+			if len(alerts) != 1 {
+				t.Fatalf("alerting page alerts = %+v, want one", alerts)
+			}
+			alert := alerts[0]
+			if got := fixtures.String(t, alert, "node") + "/" + fixtures.String(t, alert, "device") + "/" + fixtures.String(t, alert, "layer"); got != "node-a/nvme0/driverReady" {
+				t.Fatalf("alert = %q, want node-a/nvme0/driverReady", got)
+			}
+			devices := fixtures.ByName(t, fixtures.Entries(t, deviceNodes(t, page)["node-a"], "devices"))
+			if fixtures.Bool(t, devices["nvme0"], "driverReady") {
+				t.Fatalf("alerting nvme0 = %+v, want driverReady false", devices["nvme0"])
+			}
 		}},
 		{"mixed", func(t *testing.T) *fixtures.Cluster {
 			cluster := fixtures.Start()
@@ -63,15 +108,75 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			cluster.Collected(t, "node-c", &collected,
 				fixtures.Device{Name: "nvme0", Serial: "S-2", Kind: "disk", Layers: &alerting})
 			return cluster
+		}, func(t *testing.T, page pages.Page) {
+			nodes := deviceNodes(t, page)
+			if len(nodes) != 3 {
+				t.Fatalf("mixed device list = %+v, want three nodes", nodes)
+			}
+			if devices := fixtures.Entries(t, nodes["node-a"], "devices"); len(devices) != 1 {
+				t.Fatalf("mixed healthy node = %+v, want one device", devices)
+			}
+			if got := fixtures.String(t, nodes["node-b"], "emptyReason"); got != devicemanager.NoDevicesReason {
+				t.Fatalf("mixed empty node reason = %q, want %q", got, devicemanager.NoDevicesReason)
+			}
+			devices := fixtures.ByName(t, fixtures.Entries(t, nodes["node-c"], "devices"))
+			if fixtures.Bool(t, devices["nvme0"], "driverReady") {
+				t.Fatalf("mixed alerting device = %+v, want driverReady false", devices["nvme0"])
+			}
+			alerts := alertsOnPage(t, page)
+			if len(alerts) != 1 || fixtures.String(t, alerts[0], "node") != "node-c" {
+				t.Fatalf("mixed page alerts = %+v, want the node-c alert", alerts)
+			}
 		}},
 	}
 
 	for _, state := range states {
 		t.Run(state.name, func(t *testing.T) {
 			page := renderPage(t, state.build(t), now)
+			if len(page.Items) == 0 {
+				t.Fatal("the rendered page carries no item, so the audit would pass vacuously")
+			}
+			state.verify(t, page)
 			assertNoWriteSurface(t, page)
 		})
 	}
+}
+
+// deviceNodes returns the device list entries of one rendered page, indexed by
+// node name.
+func deviceNodes(t *testing.T, page pages.Page) map[string]map[string]any {
+	t.Helper()
+	item := itemOf(t, page, devicemanager.ItemDeviceList)
+	return fixtures.ByName(t, fixtures.Entries(t, fixtures.Wire(t, item.Value), "nodes"))
+}
+
+// alertsOnPage returns the alert entries of one rendered page.
+func alertsOnPage(t *testing.T, page pages.Page) []map[string]any {
+	t.Helper()
+	item := itemOf(t, page, devicemanager.ItemLayerAlerts)
+	return fixtures.Entries(t, fixtures.Wire(t, item.Value), "alerts")
+}
+
+func itemOf(t *testing.T, page pages.Page, id string) pages.Item {
+	t.Helper()
+	item, found := fixtures.ItemOf(page, id)
+	if !found {
+		t.Fatalf("page carries no %q item: %+v", id, page.Items)
+	}
+	return item
+}
+
+func objectOf(t *testing.T, object map[string]any, key string) map[string]any {
+	t.Helper()
+	raw, found := object[key]
+	if !found {
+		t.Fatalf("object carries no %q field: %+v", key, object)
+	}
+	nested, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("field %q = %T, want an object", key, raw)
+	}
+	return nested
 }
 
 func renderPage(t *testing.T, cluster *fixtures.Cluster, now time.Time) pages.Page {

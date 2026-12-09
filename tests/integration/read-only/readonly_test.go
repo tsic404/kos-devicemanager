@@ -69,13 +69,21 @@ func decode(t *testing.T, body []byte) map[string]any {
 	return decoded
 }
 
-func failure(t *testing.T, answer response) map[string]any {
+// envelope is one control-plane answer carrying the error object (KOSD-C-12).
+type envelope struct {
+	Error *controlplane.Error `json:"error"`
+}
+
+func failure(t *testing.T, answer response) *controlplane.Error {
 	t.Helper()
-	carried, ok := decode(t, answer.body)["error"].(map[string]any)
-	if !ok {
+	decoded := envelope{}
+	if err := json.Unmarshal(answer.body, &decoded); err != nil {
+		t.Fatalf("decode %q: %v", answer.body, err)
+	}
+	if decoded.Error == nil {
 		t.Fatalf("answer carries no error object: %q", answer.body)
 	}
-	return carried
+	return decoded.Error
 }
 
 // surface composes the page shell behind the account middleware with the
@@ -169,7 +177,7 @@ func TestPageReadRoutes__RefuseWriteMethodsWithTheReadOnlyEnvelope(t *testing.T)
 	if anonymousRead.status != http.StatusUnauthorized {
 		t.Fatalf("GET %s without a session = %d %s, want the unchanged session gate", readPaths[1], anonymousRead.status, anonymousRead.body)
 	}
-	if code := fixtures.String(t, failure(t, anonymousRead), "code"); code != controlplane.CodeUnauthenticated {
+	if code := failure(t, anonymousRead).Code; code != controlplane.CodeUnauthenticated {
 		t.Fatalf("the session gate code = %q, want %q", code, controlplane.CodeUnauthenticated)
 	}
 }
@@ -191,7 +199,8 @@ func assertReadShape(t *testing.T, page map[string]any) {
 
 // assertRefusal checks one write answer: the method-not-allowed transport state,
 // the allowed methods, the error envelope, the page read-only code distinct from
-// the cluster read-only code, and the message naming the reason.
+// the cluster read-only code, the user-action flag the refusal requires, and the
+// message naming the reason (KOSD-C-12, KOSD-C-89).
 func assertRefusal(t *testing.T, caller, method, path string, answer response) {
 	t.Helper()
 	if answer.status != http.StatusMethodNotAllowed {
@@ -204,24 +213,25 @@ func assertRefusal(t *testing.T, caller, method, path string, answer response) {
 		t.Fatalf("%s %s %s Content-Type = %q, want application/json", caller, method, path, contentType)
 	}
 	carried := failure(t, answer)
-	code := fixtures.String(t, carried, "code")
-	if code != controlplane.CodePageReadOnly {
-		t.Fatalf("%s %s %s code = %q, want %q", caller, method, path, code, controlplane.CodePageReadOnly)
+	if carried.Code != controlplane.CodePageReadOnly {
+		t.Fatalf("%s %s %s code = %q, want %q", caller, method, path, carried.Code, controlplane.CodePageReadOnly)
 	}
-	if code == controlplane.CodeReadOnly {
-		t.Fatalf("%s %s %s code = %q, want a code distinct from the degraded cluster read-only code", caller, method, path, code)
+	if carried.Code == controlplane.CodeReadOnly {
+		t.Fatalf("%s %s %s code = %q, want a code distinct from the degraded cluster read-only code", caller, method, path, carried.Code)
 	}
-	if stage := fixtures.String(t, carried, "stage"); stage != string(controlplane.StageValidate) {
-		t.Fatalf("%s %s %s stage = %q, want %q", caller, method, path, stage, controlplane.StageValidate)
+	if carried.Stage != controlplane.StageValidate {
+		t.Fatalf("%s %s %s stage = %q, want %q", caller, method, path, carried.Stage, controlplane.StageValidate)
 	}
-	if retryable := fixtures.Bool(t, carried, "retryable"); retryable {
+	if carried.Retryable {
 		t.Fatalf("%s %s %s is marked retryable", caller, method, path)
 	}
-	if sideEffects := fixtures.String(t, carried, "sideEffects"); sideEffects != string(controlplane.SideEffectsNone) {
-		t.Fatalf("%s %s %s sideEffects = %q, want %q", caller, method, path, sideEffects, controlplane.SideEffectsNone)
+	if !carried.RequiresUserAction {
+		t.Fatalf("%s %s %s does not ask the user to act on the read-only refusal", caller, method, path)
 	}
-
-	message := fixtures.String(t, carried, "message")
+	if carried.SideEffects != controlplane.SideEffectsNone {
+		t.Fatalf("%s %s %s sideEffects = %q, want %q", caller, method, path, carried.SideEffects, controlplane.SideEffectsNone)
+	}
+	message := carried.Message
 	if path == "/api/v1/pages" {
 		if !strings.Contains(message, "页面读取面只读") {
 			t.Fatalf("%s %s %s message = %q, want the page-read surface wording", caller, method, path, message)
