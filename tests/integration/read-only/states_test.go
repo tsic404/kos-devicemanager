@@ -164,8 +164,12 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 				t.Fatalf("mixed nvme0 layers = %+v, want only driverReady off", nvme)
 			}
 			alerts := alertsOnPage(t, page)
-			if len(alerts) != 1 || fixtures.String(t, alerts[0], "node") != "node-c" {
-				t.Fatalf("mixed page alerts = %+v, want the node-c alert", alerts)
+			if len(alerts) != 1 {
+				t.Fatalf("mixed page alerts = %+v, want one", alerts)
+			}
+			alert := alerts[0]
+			if got := fixtures.String(t, alert, "node") + "/" + fixtures.String(t, alert, "device") + "/" + fixtures.String(t, alert, "layer"); got != "node-c/nvme0/driverReady" {
+				t.Fatalf("mixed alert = %q, want node-c/nvme0/driverReady", got)
 			}
 		}},
 	}
