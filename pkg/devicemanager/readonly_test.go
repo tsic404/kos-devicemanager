@@ -45,6 +45,20 @@ func TestDevicePage__CarriesNoWriteSurfaceInItsDeclarationAndValues(t *testing.T
 			if nvme.Occupancy.State != occupancyOccupied || nvme.Occupancy.Source != "kos-storage" || nvme.Occupancy.Reference != "pool-a" {
 				t.Fatalf("complete nvme0 occupancy = %+v, want the occupied device", nvme.Occupancy)
 			}
+			for _, name := range []string{"nvme0", "sda"} {
+				entry, found := deviceNamed(list.Nodes[0].Devices, name)
+				if !found {
+					t.Fatalf("complete devices = %+v, want %s", list.Nodes[0].Devices, name)
+				}
+				for _, layer := range deviceLayers {
+					if !layerOf(entry, layer) {
+						t.Fatalf("complete %s layer %q = false, want every layer on", name, layer)
+					}
+				}
+			}
+			if list.Nodes[0].EmptyReason != "" {
+				t.Fatalf("complete node carries emptyReason %q", list.Nodes[0].EmptyReason)
+			}
 			if alerts := alertsOf(t, values[ItemLayerAlerts]); len(alerts) != 0 {
 				t.Fatalf("a complete page raises alerts: %+v", alerts)
 			}

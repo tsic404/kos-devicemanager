@@ -29,9 +29,7 @@ func TestPageProjection__MarksItemsBeyondTheFreshnessBoundStale(t *testing.T) {
 
 	page := readPage(t, cluster, insideRead)
 	assertDeviceListed(t, page, "node-a", "nvme0")
-	if len(page.Items) != 4 {
-		t.Fatalf("the device page carries %d items, want four", len(page.Items))
-	}
+	assertDeclaredItems(t, page)
 	for _, item := range page.Items {
 		if item.Stale {
 			t.Fatalf("item %q is marked stale inside the freshness bound: %+v", item.ID, item)
@@ -46,6 +44,7 @@ func TestPageProjection__MarksItemsBeyondTheFreshnessBoundStale(t *testing.T) {
 	// projection is stale while the fact staleness list stays empty.
 	page = readPage(t, cluster, beyondRead)
 	assertDeviceListed(t, page, "node-a", "nvme0")
+	assertDeclaredItems(t, page)
 	for _, item := range page.Items {
 		if !item.Stale {
 			t.Fatalf("item %q is not marked stale beyond the projection bound: %+v", item.ID, item)
@@ -163,6 +162,34 @@ func assertDeviceListed(t *testing.T, page pages.Page, node, device string) {
 func fixtureStale(t *testing.T, page pages.Page) []map[string]any {
 	t.Helper()
 	return fixtures.Entries(t, fixtures.Wire(t, itemOf(t, page, devicemanager.ItemFactStaleness).Value), "devices")
+}
+
+// assertDeclaredItems requires the page to carry exactly the four items the
+// device page declares, each with a value, so a missing summary or alert item
+// cannot pass a marker assertion.
+func assertDeclaredItems(t *testing.T, page pages.Page) {
+	t.Helper()
+	want := []string{
+		devicemanager.ItemNodeSummary,
+		devicemanager.ItemDeviceList,
+		devicemanager.ItemLayerAlerts,
+		devicemanager.ItemFactStaleness,
+	}
+	if len(page.Items) != len(want) {
+		t.Fatalf("page items = %+v, want the four declared items", page.Items)
+	}
+	seen := make(map[string]bool, len(page.Items))
+	for _, item := range page.Items {
+		seen[item.ID] = true
+		if item.Value == nil {
+			t.Fatalf("item %q carries no value", item.ID)
+		}
+	}
+	for _, id := range want {
+		if !seen[id] {
+			t.Fatalf("page items = %+v, want %q", page.Items, id)
+		}
+	}
 }
 
 // marked reports the invalid marker of one node entry; a node without the

@@ -86,6 +86,26 @@ func failure(t *testing.T, answer response) *controlplane.Error {
 	return decoded.Error
 }
 
+// rawBool reads one boolean field of the response error object. A missing field
+// or a non-boolean value fails the case: the envelope contract names the field
+// (KOSD-C-12).
+func rawBool(t *testing.T, answer response, key string) bool {
+	t.Helper()
+	carried, ok := decode(t, answer.body)["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("answer carries no error object: %q", answer.body)
+	}
+	raw, found := carried[key]
+	if !found {
+		t.Fatalf("error envelope carries no %q field: %q", key, answer.body)
+	}
+	flag, ok := raw.(bool)
+	if !ok {
+		t.Fatalf("error envelope field %q = %T, want a boolean", key, raw)
+	}
+	return flag
+}
+
 // surface composes the page shell behind the account middleware with the
 // refusal mounted in front, as the control plane serves it: a page write is
 // refused before the session is resolved.
@@ -222,7 +242,7 @@ func assertRefusal(t *testing.T, caller, method, path string, answer response) {
 	if carried.Stage != controlplane.StageValidate {
 		t.Fatalf("%s %s %s stage = %q, want %q", caller, method, path, carried.Stage, controlplane.StageValidate)
 	}
-	if carried.Retryable {
+	if rawBool(t, answer, "retryable") {
 		t.Fatalf("%s %s %s is marked retryable", caller, method, path)
 	}
 	if !carried.RequiresUserAction {

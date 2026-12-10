@@ -53,6 +53,17 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			if got := fixtures.String(t, occupancy, "state"); got != "occupied" {
 				t.Fatalf("complete nvme0 state = %q, want occupied", got)
 			}
+			for _, name := range []string{"nvme0", "sda"} {
+				entry := devices[name]
+				for _, layer := range []string{"present", "recognized", "driverReady", "published"} {
+					if !fixtures.Bool(t, entry, layer) {
+						t.Fatalf("complete %s layer %q = false, want every layer on", name, layer)
+					}
+				}
+			}
+			if reason, found := nodes["node-a"]["emptyReason"]; found && reason != "" {
+				t.Fatalf("complete node-a carries emptyReason %v", reason)
+			}
 			if alerts := alertsOnPage(t, page); len(alerts) != 0 {
 				t.Fatalf("a complete page raises alerts: %+v", alerts)
 			}
@@ -73,6 +84,11 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			}
 			if got := fixtures.String(t, nodes["node-b"], "emptyReason"); got != devicemanager.NoDeviceFactsReason {
 				t.Fatalf("node-b empty reason = %q, want %q", got, devicemanager.NoDeviceFactsReason)
+			}
+			for _, name := range []string{"node-a", "node-b"} {
+				if devices := fixtures.Entries(t, nodes[name], "devices"); len(devices) != 0 {
+					t.Fatalf("empty node %s lists devices: %+v", name, devices)
+				}
 			}
 			if alerts := alertsOnPage(t, page); len(alerts) != 0 {
 				t.Fatalf("an empty page raises alerts: %+v", alerts)
@@ -97,6 +113,13 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			if fixtures.Bool(t, devices["nvme0"], "driverReady") {
 				t.Fatalf("alerting nvme0 = %+v, want driverReady false", devices["nvme0"])
 			}
+			if len(devices) != 1 {
+				t.Fatalf("alerting devices = %+v, want only nvme0", devices)
+			}
+			device := devices["nvme0"]
+			if !fixtures.Bool(t, device, "present") || !fixtures.Bool(t, device, "recognized") || fixtures.Bool(t, device, "driverReady") || !fixtures.Bool(t, device, "published") {
+				t.Fatalf("alerting nvme0 layers = %+v, want only driverReady off", device)
+			}
 		}},
 		{"mixed", func(t *testing.T) *fixtures.Cluster {
 			cluster := fixtures.Start()
@@ -116,12 +139,29 @@ func TestRenderedDevicePage__CarriesNoWriteEntryInAnyState(t *testing.T) {
 			if devices := fixtures.Entries(t, nodes["node-a"], "devices"); len(devices) != 1 {
 				t.Fatalf("mixed healthy node = %+v, want one device", devices)
 			}
+			healthy := fixtures.ByName(t, fixtures.Entries(t, nodes["node-a"], "devices"))
+			sda, found := healthy["sda"]
+			if !found {
+				t.Fatalf("mixed healthy node = %+v, want sda", healthy)
+			}
+			for _, layer := range []string{"present", "recognized", "driverReady", "published"} {
+				if !fixtures.Bool(t, sda, layer) {
+					t.Fatalf("mixed sda layer %q = false, want every layer on", layer)
+				}
+			}
 			if got := fixtures.String(t, nodes["node-b"], "emptyReason"); got != devicemanager.NoDevicesReason {
 				t.Fatalf("mixed empty node reason = %q, want %q", got, devicemanager.NoDevicesReason)
+			}
+			if devices := fixtures.Entries(t, nodes["node-b"], "devices"); len(devices) != 0 {
+				t.Fatalf("mixed empty node lists devices: %+v", devices)
 			}
 			devices := fixtures.ByName(t, fixtures.Entries(t, nodes["node-c"], "devices"))
 			if fixtures.Bool(t, devices["nvme0"], "driverReady") {
 				t.Fatalf("mixed alerting device = %+v, want driverReady false", devices["nvme0"])
+			}
+			nvme := devices["nvme0"]
+			if !fixtures.Bool(t, nvme, "present") || !fixtures.Bool(t, nvme, "recognized") || fixtures.Bool(t, nvme, "driverReady") || !fixtures.Bool(t, nvme, "published") {
+				t.Fatalf("mixed nvme0 layers = %+v, want only driverReady off", nvme)
 			}
 			alerts := alertsOnPage(t, page)
 			if len(alerts) != 1 || fixtures.String(t, alerts[0], "node") != "node-c" {
