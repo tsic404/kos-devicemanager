@@ -1,6 +1,7 @@
 # Local entry points for the kos-devicemanager extension package. CI runs the
-# targets one step at a time. Nothing here pushes or publishes: the repository
-# is the delivery.
+# targets one step at a time: unit tests, the statement-coverage gate, the
+# integration suite and the installable package. Nothing here pushes or
+# publishes: the repository is the delivery.
 
 SHELL := /bin/sh
 GO ?= go
@@ -11,7 +12,7 @@ UNIT_PACKAGES := ./pkg/... ./cmd/...
 COVER_PACKAGES := ./pkg/...,./cmd/...
 COVERAGE_THRESHOLD ?= 80
 
-.PHONY: all verify lint fmt-check vet test acceptance cover package clean
+.PHONY: all verify lint fmt-check vet test integration cover package clean
 
 all: verify test
 
@@ -29,10 +30,10 @@ verify: fmt-check vet
 lint: fmt-check vet
 
 test:
-	$(GO) test ./...
+	$(GO) test $(UNIT_PACKAGES) -count=1
 
-acceptance:
-	$(GO) test ./tests/... -count=1 -v
+integration:
+	$(GO) test ./tests/... -count=1
 
 # cover measures every own production statement, including zero-hit files, at
 # the exact ratio before rounding. Go reports statements, not physical lines.

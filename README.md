@@ -18,8 +18,9 @@ KOS 系统应用项目：扩展包 — 节点硬件、设备、占用与陈旧�
 
 ```sh
 make verify      # gofmt + go vet
-make test        # 单元测试与验收用例
-make acceptance  # 只跑验收用例
+make test        # 单测（pkg 与 cmd）
+make cover       # 单测语句覆盖率门禁（阈值 80%）
+make integration # 集成用例（tests/integration）
 make package     # 生成扩展包与摘要到 dist/
 ```
 
@@ -27,21 +28,19 @@ make package     # 生成扩展包与摘要到 dist/
 清单与资产，第一方与第三方共用同一条打包路径。安装与卸载由扩展宿主执行，本仓
 不修改宿主。
 
-## 验收用例
+## 测试与覆盖率
 
-| 用例 | 判据 |
-|---|---|
-| `tests/acceptance/DEVICE-TC-1` | 展示项带来源类型与观测时间；只读原因可见；无写入口 |
-| `tests/acceptance/DEVICE-TC-2` | 停用后入口消失、直接调用被拒绝；其他页面不受影响 |
-| `tests/acceptance/DEVICE-TC-3` | 节点身份、硬件概要与采集时间；采集缺失标注不可观察 |
-| `tests/acceptance/DEVICE-TC-4` | 四层事实逐层可读；缺一层不影响其余三层与占用；同序列号只出现最新一条 |
-| `tests/acceptance/DEVICE-TC-5` | 无设备节点的空态与原因；GPU 与普通设备同形 |
-| `tests/acceptance/DEVICE-TC-6` | 占用给出占用系统与占用对象；空闲显式标出；无释放与改派入口 |
-| `tests/acceptance/DEVICE-TC-7` | 缺层设备逐层给出该设备与该层告警；采集失败时其余内容可读；告警处无修复入口 |
-| `tests/acceptance/DEVICE-TC-8` | 超过陈旧时限的设备标为陈旧并给出最近观测时间；未超时限的不标 |
-| `tests/acceptance/DEVICE-TC-9` | 投影超阈值出现数据陈旧标记；无效事实对象按无效呈现；两种陈旧各自可见 |
-| `tests/acceptance/DEVICE-TC-10` | 三种页面状态各自独立构造并审计：无告警成套页、整页无设备的空态页、告警页；各自先断言场景成立，再遍历 page actions、item action/entry 与递归写入口；混合页作为额外场景 |
-| `tests/acceptance/DEVICE-TC-11` | 两类页面读取路由的写方法按页面只读错误包络拒绝；写前后页面投影与对象不变；读响应不变 |
-| `tests/acceptance/DEVICE-TC-12` | 缺层与事实陈旧各有标记；条目、事实陈旧与投影观测时间分别可读；未采集节点保留且不冒充无设备；硬件详情可遍历；无修复、改派、重新采集或其他硬件写入口 |
-| `tests/acceptance/KOSD-TC-155` | 系统应用逐个装载与卸载；其余产品与内核对象不受影响 |
-| `tests/acceptance/KOSD-TC-157` | 预装应用与第三方扩展同一通道装载、卸载与重装 |
+- 单测住在 `pkg/devicemanager/*_test.go` 与 `cmd/kosdevicemanager/main_test.go`，覆盖
+  `DEVICE-AC-1`～`DEVICE-AC-8` 的产品规则：节点摘要、四层事实、占用、缺层告警、
+  事实/投影陈旧、无效事实与只读声明。用例按 `Test<场景>__<可观察预期结果>` 命名，
+  `DEVICE-TC-*` / `KOSD-TC-*` 只作追溯注释。
+- 集成用例住在 `tests/integration/`：`component-lifecycle` 验证组件启停与直读拒绝，
+  `page-projection` 验证投影陈旧与事实/无效标记分离，`read-only` 验证页面写方法
+  拒绝与四态渲染页无写入口。这些依赖宿主组合，不计入单测覆盖率。
+- 覆盖口径：`make cover` 统计本仓自有生产源码 `pkg` 与 `cmd` 的 Go **语句**覆盖率，
+  零命中文件计入分母，测试与集成源码排除，按取整前比例判定 ≥80%。Go 只提供语句
+  口径，数值不等于物理行率。
+- 平台契约：`KOSD-TC-155/157` 的装载、卸载与重装由 `kosd` 与 `kos-conformance`
+  覆盖；本仓只保制品校验与可装载性（`package_test.go`）。
+- 未验证：设备页窄窗进出、返回与无权不展示归外壳（kos-dashboard）的浏览器验收；
+  本仓数据单测不代替该旅程。

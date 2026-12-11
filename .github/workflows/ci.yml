@@ -2,9 +2,10 @@ name: CI
 
 # The check a pull request can show before it is merged. The steps mirror the
 # Makefile entry points one to one, so formatting and vet cannot hide behind a
-# slow test run, the acceptance suite runs on its own, and the installable
-# package is built from the same tree. Nothing here publishes: the repository is
-# the delivery.
+# slow test run, the unit tests and the statement-coverage gate run on their
+# own, the integration suite runs separately, and the installable package is
+# built from the same tree. Nothing here publishes: the repository is the
+# delivery.
 
 on:
   pull_request:
@@ -38,11 +39,14 @@ jobs:
       - name: Lint
         run: make lint
 
-      - name: Unit and acceptance tests
+      - name: Unit tests
         run: make test
 
-      - name: Acceptance suite
-        run: make acceptance
+      - name: Statement coverage
+        run: make cover
+
+      - name: Integration suite
+        run: make integration
 
       - name: Package the extension
         run: make package
