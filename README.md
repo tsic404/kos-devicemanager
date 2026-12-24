@@ -32,6 +32,8 @@ make package
 
 输出 `dist/kos-devicemanager-1.0.0.tar.gz` 与 `.digest`。2026-12-11 在本机实测：摘要 `sha256:584a14161162726ed3f46b78b5da878e9df66b19e9aff45b843cb20280090242`。扩展包经 kos-sdk 打包，第一方与第三方共用同一条路径。
 
+合入 `main` 或推送 `v*` 标签后，CI 的 `publish` 作业把同一包与 `.digest` 发布到 `ghcr.io/tsic404/kos-devicemanager`（标签 `main`、`sha-<提交短码>` 或标签名），可用 `oras pull ghcr.io/tsic404/kos-devicemanager:<tag>` 取回。
+
 ## 入口与观察终点
 
 E5 共通的包投递、组件创建、激活确认与清理只由 kosd 维护，唯一公开操作入口是 [kosd「扩展装载」](https://github.com/tsic404/kosd/blob/main/README.md#扩展装载)。本页不复制这些步骤：按该指南核对适用的 kosd、桌面与本应用制品版本、依赖和包摘要，只在已授权、隔离且可复位的测试集群操作；没有同版安全步骤、授权或环境前置时停止装载与删除，并记录缺项与未执行步骤。
